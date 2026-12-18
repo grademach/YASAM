@@ -5,6 +5,13 @@ from collections.abc import Iterable
 
 from yasam.model import AchievementState, GameData, StatState
 
+CHEAT_DISCLAIMER = (
+    "This is a simple timestamp match, not cheat detection. It selects every unlocked achievement "
+    "whose unlock time is within the chosen window of the one you picked. It does not use any "
+    "advanced heuristics, so achievements you earned legitimately at the same moment will be "
+    "selected too, and cheated ones unlocked at other times will not. Review the list before applying."
+)
+
 
 def plan_all(achs: Iterable[AchievementState], achieved: bool) -> dict[str, bool]:
     return {a.id: achieved for a in achs if not a.protected and a.achieved != achieved}
