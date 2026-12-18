@@ -49,6 +49,10 @@ class WorkerProxy:
         for cb in pending:
             self._dispatch(cb, False, DEAD)
 
+    @property
+    def alive(self) -> bool:
+        return not self._dead and self._proc.poll() is None
+
     def call(self, cmd: str, payload: dict, on_done: Callable[[bool, object], None]) -> None:
         rid = next(self._ids)
         with self._lock:
