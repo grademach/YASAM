@@ -54,12 +54,32 @@ def load_game(client, appid: int, steam_root: Path, with_global: bool = True) ->
 
 def apply(client, achievements: dict[str, bool], stats: dict[str, int | float],
           kinds: dict[str, str] | None = None) -> None:
-    """Write staged changes and store them. kinds maps stat id to "int"/"float"/"avgrate"."""
+    """Write staged changes and store them. kinds maps stat id to "int"/"float"/"avgrate".
+
+    If any write fails before storing, the values already written are put back, so a later
+    store cannot upload changes the user never saw succeed.
+    """
     kinds = kinds or {}
-    for ach_id, achieved in achievements.items():
-        client.set_achievement(ach_id, achieved)
-    for stat_id, value in stats.items():
-        kind = kinds.get(stat_id, "int" if isinstance(value, int) else "float")
-        client.set_stat(stat_id, "int" if kind == "int" else "float", value)
+    undo: list = []
+    try:
+        for ach_id, achieved in achievements.items():
+            before, _ = client.get_achievement(ach_id)
+            client.set_achievement(ach_id, achieved)
+            undo.append(lambda i=ach_id, b=before: client.set_achievement(i, b))
+        for stat_id, value in stats.items():
+            kind = kinds.get(stat_id, "int" if isinstance(value, int) else "float")
+            kind = "int" if kind == "int" else "float"
+            before = client.get_stat(stat_id, kind)
+            client.set_stat(stat_id, kind, value)
+            undo.append(lambda i=stat_id, k=kind, b=before: client.set_stat(i, k, b))
+    except (SteamError, KeyError) as e:
+        for step in reversed(undo):
+            try:
+                step()
+            except (SteamError, KeyError):
+                pass
+        if isinstance(e, KeyError):
+            raise SteamError(f"Unknown achievement or stat {e}") from e
+        raise
     if achievements or stats:
         client.store()

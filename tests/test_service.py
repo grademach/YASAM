@@ -60,3 +60,13 @@ def test_apply_propagates_store_failure():
     client = FakeClient(achievements={"A": [False, 0, "", "", False]}, fail_store=True)
     with pytest.raises(SteamError):
         apply(client, {"A": True}, {})
+
+
+def test_apply_rolls_back_on_failure():
+    client = FakeClient(achievements={"A": [False, 0, "", "", False], "B": [True, 5, "", "", False]},
+                        stats={"kills": 1})
+    with pytest.raises(SteamError):
+        apply(client, {"A": True, "B": False, "MISSING": True}, {"kills": 3}, kinds={"kills": "int"})
+    assert client.achs["A"][0] is False and client.achs["B"][0] is True
+    assert client.stats["kills"] == 1
+    assert client.stored == 0

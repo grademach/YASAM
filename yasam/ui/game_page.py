@@ -429,7 +429,7 @@ class GamePage(Adw.NavigationPage):
                 self.set_game(GameData.from_dict(data))
                 self.window.toast(f"Stored {n} change{'s' if n != 1 else ''} on Steam")
             else:
-                self.window.toast(f"Nothing was stored: {data}", timeout=6)
+                self.window.toast(f"Couldn't apply changes: {data}. Use Reload to see what Steam has.", timeout=8)
 
         self._ensure_worker().call("apply", payload, done)
 
