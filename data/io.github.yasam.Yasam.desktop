@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YASAM
+GenericName=Steam Achievement Manager
+Comment=View, unlock and lock Steam achievements
+Exec=yasam
+Icon=applications-games
+Terminal=false
+Categories=Game;Utility;
+Keywords=steam;achievements;stats;
+StartupWMClass=io.github.yasam.Yasam
