@@ -1,7 +1,7 @@
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
+/target/
 .superpowers/
-dist/
 docs/superpowers/
+
+# Left over from the Python version
+.venv/
+.pytest_cache/

@@ -1,0 +1,28 @@
+[package]
+name = "yasam"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Yet Another Steam Achievement Manager, for Linux"
+readme = "README.md"
+publish = false
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+clap = { version = "4.6", features = ["derive"] }
+futures-channel = "0.3"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+indexmap = { version = "2", features = ["serde"] }
+libloading = "0.9"
+rustix = { version = "1", features = ["stdio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+strip = true

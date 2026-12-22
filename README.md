@@ -5,14 +5,19 @@ Inspired by [gibbed's SAM](https://github.com/gibbed/SteamAchievementManager).
 
 ## Requirements
 
-Steam running and logged in, Python 3.12+, GTK 4, libadwaita 1.7+, PyGObject, [uv](https://docs.astral.sh/uv/).
+Steam running and logged in, GTK 4.14+, libadwaita 1.7+ and OpenSSL.
+Building needs Rust 1.92+ and the development files of those libraries.
 
 ## Run
 
 ```sh
-uv venv --system-site-packages
-uv sync
-uv run yasam
+cargo run --release
+```
+
+Or install it to `~/.cargo/bin`:
+
+```sh
+cargo install --path .
 ```
 
 ## CLI
