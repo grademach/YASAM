@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.92"
 description = "Yet Another Steam Achievement Manager, for Linux"
 readme = "README.md"
+license = "MIT"
 publish = false
 
 [dependencies]

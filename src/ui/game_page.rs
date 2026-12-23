@@ -586,6 +586,8 @@ impl GamePage {
                     page.toasts.show(&format!("Stored {} on Steam", count(n, "change")));
                 }
                 Err(e) => {
+                    // Some of these messages are full sentences already.
+                    let e = e.trim_end_matches('.');
                     let text = format!("Couldn't apply changes: {e}. Use Reload to see what Steam has.");
                     page.toasts.show_for(&text, 8);
                 }

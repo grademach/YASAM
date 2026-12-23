@@ -18,7 +18,7 @@ use crate::steam::{SteamClient, SteamError, steam_root};
 use game_page::GamePage;
 use picker::PickerPage;
 
-const APP_ID: &str = "io.github.yasam.Yasam";
+const APP_ID: &str = "io.github.grademach.YASAM";
 
 pub fn run() -> ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).build();
@@ -152,14 +152,13 @@ impl MainWindow {
             .application_name("YASAM")
             .application_icon("applications-games")
             .version(env!("CARGO_PKG_VERSION"))
-            .developer_name("YASAM contributors")
-            .license_type(gtk::License::Custom) // GTK has no entry for zlib
-            .license("Released under the zlib License.")
+            .developer_name("grademach")
+            .license_type(gtk::License::MitX11)
             .comments(
                 "Yet Another Steam Achievement Manager, for Linux.\n\
                  Inspired by gibbed's Steam Achievement Manager.",
             )
-            .website("https://github.com/gibbed/SteamAchievementManager")
+            .website("https://github.com/grademach/YASAM")
             .build()
             .present(Some(&self.window));
     }

@@ -8,4 +8,4 @@ Icon=applications-games
 Terminal=false
 Categories=Game;Utility;
 Keywords=steam;achievements;stats;
-StartupWMClass=io.github.yasam.Yasam
+StartupWMClass=io.github.grademach.YASAM

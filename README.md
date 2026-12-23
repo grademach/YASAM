@@ -30,4 +30,14 @@ yasam lock <appid> (<ID>... | --all) [--yes]
 yasam uncheat <appid> <ID> [--tolerance SECONDS] [--yes]
 ```
 
-Changes are always confirmed before they're written to Steam.
+Changes are confirmed before they're written to Steam, unless you pass `--yes`.
+
+## Disclaimer
+
+YASAM is not affiliated with, endorsed by or supported by Valve or Steam.
+Use it at your own risk: the author is not responsible for any bugs, or for any unexpected Steam behavior after
+changing achievements or stats.
+
+## License
+
+[MIT](LICENSE)
