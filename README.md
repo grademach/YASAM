@@ -1,6 +1,7 @@
 # YASAM
 
-Steam Achievement Manager for Linux. Unlock, lock and edit stats for games on your Steam account.
+Yet Another Steam Achievement Manager, for Linux.
+Unlock and lock achievements, and edit stats, for games on your Steam account.
 Inspired by [gibbed's SAM](https://github.com/gibbed/SteamAchievementManager).
 
 ## Requirements
