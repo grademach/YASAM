@@ -175,6 +175,7 @@ impl MainWindow {
                 appid,
                 name: format!("App {appid}"),
                 has_achievements: true,
+                installed: false,
                 cover: steam_root().ok().and_then(|root| local_art(&root, appid, COVER)),
             }),
             _ => main.toasts.show("Enter a numeric AppID"),

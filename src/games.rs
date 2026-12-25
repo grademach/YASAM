@@ -22,6 +22,7 @@ pub struct GameInfo {
     pub appid: u32,
     pub name: String,
     pub has_achievements: bool,
+    pub installed: bool,
     pub cover: Option<PathBuf>,
 }
 
@@ -34,6 +35,24 @@ fn schema_ids(steam_root: &Path) -> BTreeSet<u32> {
         .filter_map(|e| {
             e.file_name().to_str()?.strip_prefix("UserGameStatsSchema_")?.strip_suffix(".bin")?.parse().ok()
         })
+        .collect()
+}
+
+/// The folders Steam installs games to, from a text KeyValues file.
+fn library_folders(steam_root: &Path) -> Vec<PathBuf> {
+    let text = fs::read_to_string(steam_root.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
+    let paths = text.lines().filter_map(|line| {
+        let path = line.trim().strip_prefix("\"path\"")?.trim().strip_prefix('"')?.strip_suffix('"')?;
+        Some(PathBuf::from(path.replace("\\\"", "\"").replace("\\\\", "\\")))
+    });
+    paths.chain([steam_root.to_owned()]).collect()
+}
+
+fn installed_ids(steam_root: &Path) -> BTreeSet<u32> {
+    let folders = library_folders(steam_root);
+    let files = folders.iter().filter_map(|folder| fs::read_dir(folder.join("steamapps")).ok()).flatten().flatten();
+    files
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("appmanifest_")?.strip_suffix(".acf")?.parse().ok())
         .collect()
 }
 
@@ -66,6 +85,7 @@ pub fn store_art_url(appid: u32, name: &str) -> String {
 pub fn list_owned_games(apps: &impl Apps, steam_root: &Path) -> Vec<GameInfo> {
     let with_schema = schema_ids(steam_root);
     let candidates = packaged_ids(steam_root);
+    let installed = installed_ids(steam_root);
     let mut games: Vec<_> = candidates
         .union(&with_schema)
         .copied()
@@ -78,6 +98,7 @@ pub fn list_owned_games(apps: &impl Apps, steam_root: &Path) -> Vec<GameInfo> {
                 name: if name.is_empty() { format!("App {appid}") } else { name },
                 has_achievements: with_schema.contains(&appid)
                     || apps.app_data(appid, "community_visible_stats") == "1",
+                installed: installed.contains(&appid),
                 cover: local_art(steam_root, appid, COVER),
             }
         })
@@ -157,6 +178,22 @@ mod tests {
         let games = list_owned_games(&apps, root.path());
         let found: Vec<_> = games.iter().map(|g| (&*g.name, g.has_achievements)).collect();
         assert_eq!(found, [("A", true), ("App 20", false), ("C", true)]);
+    }
+
+    #[test]
+    fn finds_installed_games_in_every_library() {
+        let root = steam_root(&[10, 20, 30]);
+        let other = tempfile::tempdir().unwrap();
+        touch(root.path().join("steamapps/appmanifest_10.acf"));
+        touch(other.path().join("steamapps/appmanifest_20.acf"));
+        let folders =
+            format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n", other.path().display());
+        fs::write(root.path().join("steamapps/libraryfolders.vdf"), folders).unwrap();
+        let game = |name| [name, "game", ""];
+        let apps =
+            FakeApps { apps: HashMap::from([(10, game("A")), (20, game("B")), (30, game("C"))]), ..Default::default() };
+        let games = list_owned_games(&apps, root.path());
+        assert_eq!(games.iter().map(|g| g.installed).collect::<Vec<_>>(), [true, true, false]);
     }
 
     #[test]

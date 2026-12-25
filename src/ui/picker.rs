@@ -78,13 +78,18 @@ impl GameCard {
 
 struct Filter {
     only_with_achievements: Cell<bool>,
+    only_installed: Cell<bool>,
     query: RefCell<String>,
 }
+
+/// One of the on/off settings of a [`Filter`].
+type Flag = fn(&Filter) -> &Cell<bool>;
 
 impl Filter {
     fn matches(&self, info: &GameInfo) -> bool {
         let query = self.query.borrow();
         (info.has_achievements || !self.only_with_achievements.get())
+            && (info.installed || !self.only_installed.get())
             && (info.name.to_lowercase().contains(&*query) || info.appid.to_string() == *query)
     }
 }
@@ -107,7 +112,11 @@ fn with_info<T>(item: &glib::Object, f: impl FnOnce(&GameInfo) -> T) -> T {
 
 impl PickerPage {
     pub fn new(on_open: impl Fn(&GameInfo) + 'static, load_games: LoadGames) -> Rc<Self> {
-        let filter = Rc::new(Filter { only_with_achievements: Cell::new(true), query: RefCell::default() });
+        let filter = Rc::new(Filter {
+            only_with_achievements: Cell::new(true),
+            only_installed: Cell::new(false),
+            query: RefCell::default(),
+        });
         let gtk_filter = gtk::CustomFilter::new({
             let filter = filter.clone();
             move |item| with_info(item, |info| filter.matches(info))
@@ -140,10 +149,13 @@ impl PickerPage {
             .tooltip_text("Search (Ctrl+F)")
             .hexpand(true)
             .build();
-        let toggle = gtk::ToggleButton::builder()
-            .icon_name("starred-symbolic")
-            .active(true)
-            .tooltip_text("Only games with achievements")
+        let filters = gio::Menu::new();
+        filters.append(Some("Only with achievements"), Some("picker.with-achievements"));
+        filters.append(Some("Only installed"), Some("picker.installed"));
+        let filter_button = gtk::MenuButton::builder()
+            .label("Filter")
+            .menu_model(&filters)
+            .tooltip_text("Choose which games are listed")
             .build();
         let menu = gio::Menu::new();
         menu.append(Some("Open AppID…"), Some("win.open-appid"));
@@ -158,7 +170,7 @@ impl PickerPage {
         let header = adw::HeaderBar::builder()
             .title_widget(&adw::Clamp::builder().maximum_size(420).child(&search).build())
             .build();
-        header.pack_start(&toggle);
+        header.pack_start(&filter_button);
         header.pack_end(&menu_button);
 
         let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
@@ -183,7 +195,11 @@ impl PickerPage {
             }
         });
         let loading = loading_page("Finding your games", "Asking the Steam client what you own");
-        let empty = adw::StatusPage::builder().icon_name("edit-find-symbolic").title("No games match").build();
+        let empty = adw::StatusPage::builder()
+            .icon_name("edit-find-symbolic")
+            .title("No games match")
+            .description("Try another search, or change what the Filter menu hides.")
+            .build();
         let scroller =
             gtk::ScrolledWindow::builder().child(&grid).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
         this.stack.add_named(&loading, Some("loading"));
@@ -214,10 +230,21 @@ impl PickerPage {
                 gtk_filter.changed(gtk::FilterChange::Different);
             }
         });
-        toggle.connect_toggled(move |button| {
-            filter.only_with_achievements.set(button.is_active());
-            gtk_filter.changed(gtk::FilterChange::Different);
-        });
+        let actions = gio::SimpleActionGroup::new();
+        let toggles: [(_, Flag); 2] =
+            [("with-achievements", |f| &f.only_with_achievements), ("installed", |f| &f.only_installed)];
+        for (name, flag) in toggles {
+            let action = gio::SimpleAction::new_stateful(name, None, &flag(&filter).get().to_variant());
+            let (filter, gtk_filter) = (filter.clone(), gtk_filter.clone());
+            action.connect_activate(move |action, _| {
+                let on = !flag(&filter).get();
+                flag(&filter).set(on);
+                action.set_state(&on.to_variant());
+                gtk_filter.changed(gtk::FilterChange::Different);
+            });
+            actions.add_action(&action);
+        }
+        this.page.insert_action_group("picker", Some(&actions));
         let weak = Rc::downgrade(&this);
         this.filtered.connect_items_changed(move |_, _, _, _| {
             weak.upgrade().iter().for_each(|page| page.update_status());
