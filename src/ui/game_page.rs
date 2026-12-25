@@ -230,6 +230,16 @@ impl Filter {
     }
 }
 
+/// Whether an achievement should end up unlocked.
+type Target = fn(&PendingChanges, &AchievementState) -> bool;
+
+/// Label, action and effect of what can be done to every achievement in the list.
+const BULK: [(&str, &str, Target); 3] = [
+    ("Unlock", "unlock-shown", |_, _| true),
+    ("Lock", "lock-shown", |_, _| false),
+    ("Invert", "invert-shown", |pending, a| !pending.target_achieved(a)),
+];
+
 struct Hero {
     root: gtk::Overlay,
     title: gtk::Label,
@@ -299,6 +309,7 @@ struct Stats {
 /// Lives as long as the main window keeps it; signal handlers only hold weak references.
 pub struct GamePage {
     pub page: adw::NavigationPage,
+    actions: gio::SimpleActionGroup,
     window: adw::ApplicationWindow,
     toasts: Toasts,
     appid: u32,
@@ -382,17 +393,14 @@ impl GamePage {
         stack.add_named(&error, Some("error"));
         stack.add_named(&content, Some("content"));
 
-        let menu = gio::Menu::new();
-        menu.append(Some("Remove cheated achievements…"), Some("page.uncheat-any"));
-        menu.append(Some("Reload from Steam"), Some("win.reload"));
-        let menu_button = gtk::MenuButton::builder()
-            .icon_name("open-menu-symbolic")
-            .menu_model(&menu)
-            .tooltip_text("Game menu")
+        let reload = gtk::Button::builder()
+            .icon_name("view-refresh-symbolic")
+            .action_name("win.reload")
+            .tooltip_text("Reload from Steam")
             .build();
         let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
         let header = adw::HeaderBar::builder().title_widget(&switcher).build();
-        header.pack_end(&menu_button);
+        header.pack_end(&reload);
         let back = gtk::Button::builder()
             .icon_name("go-previous-symbolic")
             .action_name("page.leave")
@@ -413,7 +421,8 @@ impl GamePage {
             .tag(format!("game-{}", info.appid))
             .child(&toolbar)
             .build();
-        page.insert_action_group("page", Some(&actions(weak)));
+        let actions = actions(weak);
+        page.insert_action_group("page", Some(&actions));
         let shortcuts = gtk::ShortcutController::new();
         for keys in ["Escape", "<Alt>Left"] {
             let trigger = gtk::ShortcutTrigger::parse_string(keys);
@@ -423,6 +432,7 @@ impl GamePage {
 
         GamePage {
             page,
+            actions,
             window: window.clone(),
             toasts,
             appid: info.appid,
@@ -581,13 +591,37 @@ impl GamePage {
     }
 
     /// Stages a change for every achievement in the list, as filtered.
-    fn stage_shown(&self, target: impl Fn(&PendingChanges, &AchievementState) -> bool) {
+    fn stage_shown(&self, target: Target) {
         let plan = {
             let pending = self.pending.borrow();
             let shown = self.filtered.iter::<glib::Object>().flatten();
             shown.map(|item| with_state(&item, |a| (a.id.clone(), target(&pending, a)))).collect()
         };
         self.stage(&plan);
+    }
+
+    /// The bulk actions, with how many achievements each one would change right now.
+    fn bulk_menu(&self) -> gio::Menu {
+        let pending = self.pending.borrow();
+        let changes = |target: Target| {
+            let shown = self.filtered.iter::<glib::Object>().flatten();
+            let changes = |a: &AchievementState| !a.protected && target(&pending, a) != pending.target_achieved(a);
+            shown.filter(|item| with_state(item, changes)).count()
+        };
+        let staging = gio::Menu::new();
+        for (label, action, target) in BULK {
+            let n = changes(target);
+            staging.append(Some(&format!("{label} {n} shown")), Some(&format!("page.{action}")));
+            if let Some(action) = self.actions.lookup_action(action).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(n > 0);
+            }
+        }
+        let other = gio::Menu::new();
+        other.append(Some("Remove cheated achievements…"), Some("page.uncheat-any"));
+        let menu = gio::Menu::new();
+        menu.append_section(None, &staging);
+        menu.append_section(None, &other);
+        menu
     }
 
     /// Stages what was typed for a stat, or notes why that isn't possible.
@@ -762,27 +796,21 @@ fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::Custom
         gtk_filter.changed(gtk::FilterChange::Different);
     });
 
-    let bulk = gtk::Box::builder().css_classes(["linked"]).build();
-    let bulk_button = |label: &str, tooltip: &str, target: fn(&PendingChanges, &AchievementState) -> bool| {
-        let button = gtk::Button::builder().label(label).tooltip_text(tooltip).build();
-        button.connect_clicked(on_click(page, move |page| page.stage_shown(target)));
-        bulk.append(&button);
-    };
-    bulk_button("Unlock all", "Unlock every achievement in the list", |_, _| true);
-    bulk_button("Lock all", "Lock every achievement in the list", |_, _| false);
-    bulk_button("Invert", "Flip every achievement in the list", |pending, a| !pending.target_achieved(a));
-
-    let uncheat = gtk::Button::builder()
-        .icon_name("edit-clear-all-symbolic")
-        .tooltip_text("Remove cheated achievements…")
+    let bulk = gtk::MenuButton::builder()
+        .label("Bulk actions")
+        .tooltip_text("Change every achievement in the list at once")
         .build();
-    uncheat.connect_clicked(on_click(page, |page| page.open_uncheat(None)));
+    let page = page.clone();
+    bulk.set_create_popup_func(move |button| {
+        if let Some(page) = page.upgrade() {
+            button.set_menu_model(Some(&page.bulk_menu()));
+        }
+    });
 
     let bar = gtk::Box::builder().spacing(10).margin_top(14).margin_bottom(10).margin_start(16).margin_end(16).build();
     bar.append(&search);
     bar.append(&modes);
     bar.append(&bulk);
-    bar.append(&uncheat);
     bar
 }
 
@@ -810,6 +838,12 @@ fn actions(page: &Weak<GamePage>) -> gio::SimpleActionGroup {
     };
     add("uncheat", true, |page, id| page.open_uncheat(Some(id)));
     add("uncheat-any", false, |page, _| page.open_uncheat(None));
+    for (_, name, target) in BULK {
+        let action = gio::SimpleAction::new(name, None);
+        let page = page.clone();
+        action.connect_activate(move |_, _| page.upgrade().iter().for_each(|page| page.stage_shown(target)));
+        group.add_action(&action);
+    }
     add("leave", false, |page, _| {
         page.discard_then(|page| {
             let _ = page.page.activate_action("navigation.pop", None);
