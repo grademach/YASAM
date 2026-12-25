@@ -15,11 +15,14 @@ Building needs Rust 1.92+ and the development files of those libraries.
 cargo run --release
 ```
 
-Or install it to `~/.cargo/bin`:
+Or install it to `~/.local`, along with its icon and an entry in your app menu:
 
 ```sh
-cargo install --path .
+make install
 ```
+
+`make uninstall` removes it again. Set `PREFIX` to install somewhere else.
+`~/.local/bin` has to be in your `PATH` for the app menu entry to work.
 
 ## CLI
 

@@ -184,9 +184,11 @@ impl MainWindow {
     }
 
     fn about(&self) {
+        // The app's own icon is only there once it is installed.
+        let installed = gtk::IconTheme::for_display(&WidgetExt::display(&self.window)).has_icon(APP_ID);
         adw::AboutDialog::builder()
             .application_name("YASAM")
-            .application_icon("applications-games")
+            .application_icon(if installed { APP_ID } else { "applications-games" })
             .version(env!("CARGO_PKG_VERSION"))
             .developer_name("grademach")
             .license_type(gtk::License::MitX11)
