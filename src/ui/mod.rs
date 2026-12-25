@@ -125,7 +125,13 @@ impl MainWindow {
             this.window.add_action(&action);
         };
         action("open-appid", |main| main.ask_appid());
-        action("reload", |main| main.picker.get().into_iter().for_each(PickerPage::reload));
+        action("reload", |main| {
+            let game = main.game.borrow().clone();
+            match game {
+                Some(page) => page.reload(),
+                None => main.picker.get().into_iter().for_each(PickerPage::reload),
+            }
+        });
         action("about", |main| main.about());
         this.window.present();
     }

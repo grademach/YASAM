@@ -375,7 +375,7 @@ impl GamePage {
 
         let menu = gio::Menu::new();
         menu.append(Some("Remove cheated achievements…"), Some("page.uncheat-any"));
-        menu.append(Some("Reload from Steam"), Some("page.reload"));
+        menu.append(Some("Reload from Steam"), Some("win.reload"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .menu_model(&menu)
@@ -477,6 +477,12 @@ impl GamePage {
                 f(&page);
             }
         });
+    }
+
+    pub fn reload(self: &Rc<Self>) {
+        if !self.busy.get() {
+            self.discard_then(|page| page.load());
+        }
     }
 
     fn load(self: &Rc<Self>) {
@@ -770,7 +776,6 @@ fn actions(page: &Weak<GamePage>) -> gio::SimpleActionGroup {
     };
     add("uncheat", true, |page, id| page.open_uncheat(Some(id)));
     add("uncheat-any", false, |page, _| page.open_uncheat(None));
-    add("reload", false, |page, _| page.discard_then(|page| page.load()));
     add("leave", false, |page, _| {
         page.discard_then(|page| {
             let _ = page.page.activate_action("navigation.pop", None);
