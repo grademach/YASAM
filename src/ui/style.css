@@ -38,6 +38,8 @@
 .pct-label.rare { color: var(--accent-color); }
 progressbar.pct trough { min-height: 4px; min-width: 90px; border-radius: 2px; }
 progressbar.pct progress { min-height: 4px; border-radius: 2px; }
+.narrow .ach-card { padding: 10px; }
+.narrow progressbar.pct trough { min-width: 44px; }
 
 .disclaimer { padding: 12px 14px; border-radius: 12px; background: alpha(var(--warning-bg-color), 0.15); color: var(--warning-fg-color, currentColor); }
 .disclaimer label { color: currentColor; }

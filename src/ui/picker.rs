@@ -135,11 +135,7 @@ impl PickerPage {
             .css_classes(["games-grid"])
             .build();
 
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search games or AppID")
-            .hexpand(true)
-            .width_request(320)
-            .build();
+        let search = gtk::SearchEntry::builder().placeholder_text("Search games or AppID").hexpand(true).build();
         let toggle = gtk::ToggleButton::builder()
             .icon_name("starred-symbolic")
             .active(true)

@@ -20,6 +20,8 @@ use crate::worker::Command;
 const ICON: i32 = 56;
 const HERO_SIZE: (i32, i32) = (1920, 620);
 const HERO_HEIGHT: i32 = 200;
+/// Up to this width the filter bar takes two lines.
+const NARROW: f64 = 680.0;
 
 fn label(classes: &[&str]) -> gtk::Label {
     gtk::Label::builder().xalign(0.0).css_classes(classes).build()
@@ -38,7 +40,7 @@ struct AchievementRow {
     root: gtk::Box,
     icon: ImageSlot,
     name: gtk::Label,
-    tags: gtk::Box,
+    tags: adw::WrapBox,
     description: gtk::Label,
     meta: gtk::Label,
     percent_box: gtk::Box,
@@ -61,14 +63,15 @@ impl AchievementRow {
 
         let name = label(&["ach-name"]);
         name.set_ellipsize(pango::EllipsizeMode::End);
-        let tags = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let tags = adw::WrapBox::builder().child_spacing(6).line_spacing(3).valign(gtk::Align::Center).build();
+        let top = adw::WrapBox::builder().child_spacing(8).line_spacing(3).build();
         top.append(&name);
         top.append(&tags);
         let description = label(&["ach-desc"]);
         description.set_wrap(true);
         description.set_wrap_mode(pango::WrapMode::WordChar);
         let meta = label(&["ach-meta"]);
+        meta.set_wrap(true);
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(3)
@@ -366,6 +369,13 @@ impl GamePage {
         });
         let achievements = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let filter_bar = filter_bar(weak, filter, gtk_filter);
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            NARROW,
+            adw::LengthUnit::Sp,
+        ));
+        narrow.add_setter(&filter_bar, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
+        narrow.add_setter(&achievements, "css-classes", Some(&["narrow"].to_value()));
         achievements.append(&adw::Clamp::builder().maximum_size(1000).child(&filter_bar).build());
         achievements.append(&list_stack);
 
@@ -399,6 +409,7 @@ impl GamePage {
             .tooltip_text("Reload from Steam")
             .build();
         let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
+        narrow.add_setter(&switcher, "policy", Some(&adw::ViewSwitcherPolicy::Narrow.to_value()));
         let header = adw::HeaderBar::builder().title_widget(&switcher).build();
         header.pack_end(&reload);
         let back = gtk::Button::builder()
@@ -416,11 +427,10 @@ impl GamePage {
         toolbar.add_top_bar(&header);
         toolbar.add_bottom_bar(&pending_bar(weak, &pending_label, &apply));
 
-        let page = adw::NavigationPage::builder()
-            .title(&info.name)
-            .tag(format!("game-{}", info.appid))
-            .child(&toolbar)
-            .build();
+        let bin = adw::BreakpointBin::builder().child(&toolbar).width_request(360).height_request(400).build();
+        bin.add_breakpoint(narrow);
+        let page =
+            adw::NavigationPage::builder().title(&info.name).tag(format!("game-{}", info.appid)).child(&bin).build();
         let actions = actions(weak);
         page.insert_action_group("page", Some(&actions));
         let shortcuts = gtk::ShortcutController::new();
@@ -807,10 +817,13 @@ fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::Custom
         }
     });
 
+    let buttons = gtk::Box::builder().spacing(10).build();
+    modes.set_hexpand(true);
+    buttons.append(&modes);
+    buttons.append(&bulk);
     let bar = gtk::Box::builder().spacing(10).margin_top(14).margin_bottom(10).margin_start(16).margin_end(16).build();
     bar.append(&search);
-    bar.append(&modes);
-    bar.append(&bulk);
+    bar.append(&buttons);
     bar
 }
 
