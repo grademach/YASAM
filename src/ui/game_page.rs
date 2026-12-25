@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
 
-use super::dialogs::{confirm_changes, format_time, remove_cheated};
+use super::dialogs::{confirm_changes, confirm_discard, format_time, remove_cheated};
 use super::images::{ImageSlot, Source};
 use super::worker_proxy::WorkerProxy;
 use super::{Toasts, count, error_page, loading_page};
@@ -298,6 +298,8 @@ pub struct GamePage {
     worker: RefCell<Option<WorkerProxy>>,
     game: RefCell<Option<GameData>>,
     pending: RefCell<PendingChanges>,
+    /// Set while waiting for the worker.
+    busy: Cell<bool>,
 
     store: gio::ListStore,
     filtered: gtk::FilterListModel,
@@ -310,6 +312,8 @@ pub struct GamePage {
     list_stack: gtk::Stack,
     no_match: adw::StatusPage,
     stats: Stats,
+    /// Takes the place of the header's own back button, which goes away with `can-pop`.
+    back: gtk::Button,
     pending_label: gtk::Label,
 }
 
@@ -380,6 +384,13 @@ impl GamePage {
         let switcher = adw::ViewSwitcher::builder().stack(&tabs).policy(adw::ViewSwitcherPolicy::Wide).build();
         let header = adw::HeaderBar::builder().title_widget(&switcher).build();
         header.pack_end(&menu_button);
+        let back = gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .action_name("page.leave")
+            .tooltip_text("Back")
+            .visible(false)
+            .build();
+        header.pack_start(&back);
 
         let pending_label = gtk::Label::builder().css_classes(["heading"]).build();
         let toolbar = adw::ToolbarView::builder().content(&stack).reveal_bottom_bars(false).build();
@@ -392,6 +403,12 @@ impl GamePage {
             .child(&toolbar)
             .build();
         page.insert_action_group("page", Some(&actions(weak)));
+        let shortcuts = gtk::ShortcutController::new();
+        for keys in ["Escape", "<Alt>Left"] {
+            let trigger = gtk::ShortcutTrigger::parse_string(keys);
+            shortcuts.add_shortcut(gtk::Shortcut::new(trigger, Some(gtk::NamedAction::new("page.leave"))));
+        }
+        page.add_controller(shortcuts);
 
         GamePage {
             page,
@@ -401,6 +418,7 @@ impl GamePage {
             worker: RefCell::default(),
             game: RefCell::default(),
             pending: RefCell::default(),
+            busy: Cell::new(false),
             store,
             filtered,
             rows: RefCell::default(),
@@ -411,6 +429,7 @@ impl GamePage {
             list_stack,
             no_match,
             stats,
+            back,
             pending_label,
         }
     }
@@ -430,11 +449,32 @@ impl GamePage {
             };
         }
         let Some(reply) = worker.as_ref().map(|w| w.call(command)) else { return };
+        self.busy.set(true);
         let page = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let reply = reply.await;
             if let Some(page) = page.upgrade() {
+                page.busy.set(false);
                 on_reply(&page, reply);
+            }
+        });
+    }
+
+    /// Whether leaving now would lose staged changes. Ones being written are not lost.
+    pub fn has_unsaved(&self) -> bool {
+        !self.busy.get() && self.pending.borrow().count() > 0
+    }
+
+    /// Runs `f`, which loses staged changes, after asking if there are any.
+    pub fn discard_then(self: &Rc<Self>, f: impl Fn(&Rc<Self>) + 'static) {
+        if !self.has_unsaved() {
+            return f(self);
+        }
+        let page = Rc::downgrade(self);
+        confirm_discard(&self.window, self.pending.borrow().count(), move || {
+            if let Some(page) = page.upgrade() {
+                page.revert();
+                f(&page);
             }
         });
     }
@@ -557,6 +597,8 @@ impl GamePage {
         let n = self.pending.borrow().count();
         self.pending_label.set_label(&count(n, "pending change"));
         self.toolbar.set_reveal_bottom_bars(n > 0);
+        self.page.set_can_pop(n == 0);
+        self.back.set_visible(n > 0);
     }
 
     fn confirm(self: &Rc<Self>) {
@@ -728,7 +770,12 @@ fn actions(page: &Weak<GamePage>) -> gio::SimpleActionGroup {
     };
     add("uncheat", true, |page, id| page.open_uncheat(Some(id)));
     add("uncheat-any", false, |page, _| page.open_uncheat(None));
-    add("reload", false, |page, _| page.load());
+    add("reload", false, |page, _| page.discard_then(|page| page.load()));
+    add("leave", false, |page, _| {
+        page.discard_then(|page| {
+            let _ = page.page.activate_action("navigation.pop", None);
+        });
+    });
     add("copy-id", true, |page, id| {
         page.window.clipboard().set_text(id);
         page.toasts.show("API name copied");

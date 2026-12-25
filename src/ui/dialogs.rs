@@ -52,6 +52,20 @@ pub fn confirm_changes(parent: &impl IsA<gtk::Widget>, changes: &Summary, on_con
     dialog.present(Some(parent));
 }
 
+/// Asks before staged changes are thrown away.
+pub fn confirm_discard(parent: &impl IsA<gtk::Widget>, changes: usize, on_discard: impl Fn() + 'static) {
+    let dialog = adw::AlertDialog::builder()
+        .heading(format!("Discard {}?", count(changes, "staged change")))
+        .body("Nothing has been written to Steam yet.")
+        .default_response("cancel")
+        .close_response("cancel")
+        .build();
+    dialog.add_responses(&[("cancel", "Keep editing"), ("discard", "Discard")]);
+    dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+    dialog.connect_response(Some("discard"), move |_, _| on_discard());
+    dialog.present(Some(parent));
+}
+
 /// Pick an achievement; every unlocked one with the same unlock time gets staged for locking.
 pub fn remove_cheated(
     parent: &impl IsA<gtk::Widget>,

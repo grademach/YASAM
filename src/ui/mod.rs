@@ -96,7 +96,19 @@ impl MainWindow {
         let main = this.clone();
         this.nav.connect_popped(move |_, _| drop(main.game.take()));
         let main = this.clone();
-        this.window.connect_close_request(move |_| {
+        this.window.connect_close_request(move |window| {
+            let game = main.game.borrow().clone();
+            if let Some(page) = game.filter(|page| page.has_unsaved()) {
+                if window.visible_dialog().is_none() {
+                    let main = main.clone();
+                    // Closing would only close the dialog that is still on its way out.
+                    page.discard_then(move |_| {
+                        main.game.take();
+                        main.window.destroy();
+                    });
+                }
+                return glib::Propagation::Stop;
+            }
             main.game.take();
             glib::Propagation::Proceed
         });
@@ -104,7 +116,12 @@ impl MainWindow {
         let action = |name: &str, run: fn(&Rc<MainWindow>)| {
             let main = this.clone();
             let action = gio::SimpleAction::new(name, None);
-            action.connect_activate(move |_, _| run(&main));
+            action.connect_activate(move |_, _| {
+                // Keyboard shortcuts still arrive while a dialog is waiting for an answer.
+                if main.window.visible_dialog().is_none() {
+                    run(&main);
+                }
+            });
             this.window.add_action(&action);
         };
         action("open-appid", |main| main.ask_appid());
@@ -113,10 +130,21 @@ impl MainWindow {
         this.window.present();
     }
 
-    fn open_game(&self, info: &GameInfo) {
-        let page = GamePage::new(&self.window, self.toasts.clone(), info);
-        self.nav.push(&page.page);
-        self.game.replace(Some(page));
+    fn open_game(self: &Rc<Self>, info: &GameInfo) {
+        let Some(current) = self.game.borrow().clone() else {
+            let page = GamePage::new(&self.window, self.toasts.clone(), info);
+            self.nav.push(&page.page);
+            self.game.replace(Some(page));
+            return;
+        };
+        // Only one game is open at a time, so take the place of the current one.
+        let (main, info) = (self.clone(), info.clone());
+        current.discard_then(move |_| {
+            let Some(picker) = main.picker.get() else { return };
+            let page = GamePage::new(&main.window, main.toasts.clone(), &info);
+            main.nav.replace(&[picker.page.clone(), page.page.clone()]);
+            main.game.replace(Some(page));
+        });
     }
 
     fn ask_appid(self: &Rc<Self>) {
