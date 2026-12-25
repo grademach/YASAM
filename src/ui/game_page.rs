@@ -19,6 +19,7 @@ use crate::worker::Command;
 
 const ICON: i32 = 56;
 const HERO_SIZE: (i32, i32) = (1920, 620);
+const HERO_HEIGHT: i32 = 200;
 
 fn label(classes: &[&str]) -> gtk::Label {
     gtk::Label::builder().xalign(0.0).css_classes(classes).build()
@@ -239,12 +240,10 @@ struct Hero {
 impl Hero {
     fn new(info: &GameInfo) -> Self {
         let picture = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
-        let root = gtk::Overlay::builder()
-            .child(&picture)
-            .css_classes(["hero"])
-            .overflow(gtk::Overflow::Hidden)
-            .height_request(210)
-            .build();
+        // As an overlay the picture doesn't count for the height, which would grow with the window.
+        let space = gtk::Box::builder().height_request(HERO_HEIGHT).build();
+        let root = gtk::Overlay::builder().child(&space).css_classes(["hero"]).overflow(gtk::Overflow::Hidden).build();
+        root.add_overlay(&picture);
         root.add_overlay(&gtk::Box::builder().css_classes(["hero-shade"]).build());
 
         let title = label(&["hero-title"]);
