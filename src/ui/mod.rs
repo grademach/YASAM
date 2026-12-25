@@ -29,6 +29,7 @@ pub fn run() -> ExitCode {
         gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         app.set_accels_for_action("win.open-appid", &["<Control>o"]);
         app.set_accels_for_action("win.reload", &["<Control>r"]);
+        app.set_accels_for_action("win.find", &["<Control>f"]);
     });
     app.connect_activate(|app| match app.active_window() {
         Some(window) => window.present(),
@@ -127,6 +128,10 @@ impl MainWindow {
                 Some(page) => page.reload(),
                 None => main.picker.get().into_iter().for_each(PickerPage::reload),
             }
+        });
+        action("find", |main| match &*main.game.borrow() {
+            Some(page) => page.focus_search(),
+            None => main.picker.get().into_iter().for_each(|picker| picker.focus_search()),
         });
         action("about", |main| main.about());
         this.window.present();

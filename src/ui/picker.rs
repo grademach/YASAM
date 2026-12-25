@@ -135,7 +135,11 @@ impl PickerPage {
             .css_classes(["games-grid"])
             .build();
 
-        let search = gtk::SearchEntry::builder().placeholder_text("Search games or AppID").hexpand(true).build();
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("Search games or AppID")
+            .tooltip_text("Search (Ctrl+F)")
+            .hexpand(true)
+            .build();
         let toggle = gtk::ToggleButton::builder()
             .icon_name("starred-symbolic")
             .active(true)
@@ -234,6 +238,10 @@ impl PickerPage {
                 Err(_) => this.fail("Reading Steam's game list crashed."),
             }
         });
+    }
+
+    pub fn focus_search(&self) {
+        self.search.grab_focus();
     }
 
     fn show(&self, games: Vec<GameInfo>) {

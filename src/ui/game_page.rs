@@ -338,6 +338,8 @@ pub struct GamePage {
     stack: gtk::Stack,
     error: adw::StatusPage,
     hero: Hero,
+    tabs: adw::ViewStack,
+    search: gtk::SearchEntry,
     list_stack: gtk::Stack,
     no_match: adw::StatusPage,
     stats: Stats,
@@ -377,7 +379,7 @@ impl GamePage {
             move |model, _, _, _| show_list_or_empty(&list_stack, model)
         });
         let achievements = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let filter_bar = filter_bar(weak, filter, gtk_filter);
+        let (filter_bar, search) = filter_bar(weak, filter, gtk_filter);
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             NARROW,
@@ -467,6 +469,8 @@ impl GamePage {
             stack,
             error,
             hero,
+            tabs,
+            search,
             list_stack,
             no_match,
             stats,
@@ -599,6 +603,11 @@ impl GamePage {
         }
         self.stats.rows.replace(rows);
         self.stats.tab.set_visible(!stats.is_empty());
+    }
+
+    pub fn focus_search(&self) {
+        self.tabs.set_visible_child_name("achievements");
+        self.search.grab_focus();
     }
 
     // staging ------------------------------------------------------------------------------
@@ -818,8 +827,17 @@ fn achievement_list(page: &Weak<GamePage>, model: &gtk::FilterListModel) -> (gtk
     (scroller, action)
 }
 
-fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::CustomFilter) -> gtk::Box {
-    let search = gtk::SearchEntry::builder().placeholder_text("Search achievements").hexpand(true).build();
+/// The bar above the list, and its search entry.
+fn filter_bar(
+    page: &Weak<GamePage>,
+    filter: Rc<Filter>,
+    gtk_filter: gtk::CustomFilter,
+) -> (gtk::Box, gtk::SearchEntry) {
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Search achievements")
+        .tooltip_text("Search (Ctrl+F)")
+        .hexpand(true)
+        .build();
     search.connect_search_changed({
         let (filter, gtk_filter) = (filter.clone(), gtk_filter.clone());
         move |entry| {
@@ -871,7 +889,7 @@ fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::Custom
     let bar = gtk::Box::builder().spacing(10).margin_top(14).margin_bottom(10).margin_start(16).margin_end(16).build();
     bar.append(&search);
     bar.append(&buttons);
-    bar
+    (bar, search)
 }
 
 fn pending_bar(page: &Weak<GamePage>, label: &gtk::Label, apply: &gtk::Button) -> gtk::ActionBar {
