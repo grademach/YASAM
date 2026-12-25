@@ -1,7 +1,7 @@
 //! One game's achievements and stats, with staged changes and confirmation.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -282,11 +282,19 @@ impl Hero {
     }
 }
 
+struct StatRow {
+    row: adw::EntryRow,
+    /// Shows the current value while another one is staged.
+    was: gtk::Label,
+}
+
 struct Stats {
     page: adw::PreferencesPage,
     tab: adw::ViewStackPage,
     group: RefCell<Option<adw::PreferencesGroup>>,
-    rows: RefCell<HashMap<String, adw::EntryRow>>,
+    rows: RefCell<HashMap<String, StatRow>>,
+    /// What is wrong with the values that can't be staged, by stat id.
+    errors: RefCell<BTreeMap<String, String>>,
 }
 
 /// Lives as long as the main window keeps it; signal handlers only hold weak references.
@@ -315,6 +323,7 @@ pub struct GamePage {
     /// Takes the place of the header's own back button, which goes away with `can-pop`.
     back: gtk::Button,
     pending_label: gtk::Label,
+    apply: gtk::Button,
 }
 
 impl GamePage {
@@ -358,6 +367,7 @@ impl GamePage {
             page: stats_page,
             group: RefCell::default(),
             rows: RefCell::default(),
+            errors: RefCell::default(),
         };
 
         let hero = Hero::new(info);
@@ -392,10 +402,12 @@ impl GamePage {
             .build();
         header.pack_start(&back);
 
-        let pending_label = gtk::Label::builder().css_classes(["heading"]).build();
+        let pending_label = gtk::Label::builder().css_classes(["heading"]).ellipsize(pango::EllipsizeMode::End).build();
+        let apply = gtk::Button::builder().label("Apply…").css_classes(["pill", "suggested-action"]).build();
+        apply.connect_clicked(on_click(weak, |page| page.confirm()));
         let toolbar = adw::ToolbarView::builder().content(&stack).reveal_bottom_bars(false).build();
         toolbar.add_top_bar(&header);
-        toolbar.add_bottom_bar(&pending_bar(weak, &pending_label));
+        toolbar.add_bottom_bar(&pending_bar(weak, &pending_label, &apply));
 
         let page = adw::NavigationPage::builder()
             .title(&info.name)
@@ -431,6 +443,7 @@ impl GamePage {
             stats,
             back,
             pending_label,
+            apply,
         }
     }
 
@@ -460,9 +473,14 @@ impl GamePage {
         });
     }
 
+    /// Staged changes, and typed values that can't be staged as they are.
+    fn unsaved_count(&self) -> usize {
+        self.pending.borrow().count() + self.stats.errors.borrow().len()
+    }
+
     /// Whether leaving now would lose staged changes. Ones being written are not lost.
     pub fn has_unsaved(&self) -> bool {
-        !self.busy.get() && self.pending.borrow().count() > 0
+        !self.busy.get() && self.unsaved_count() > 0
     }
 
     /// Runs `f`, which loses staged changes, after asking if there are any.
@@ -471,7 +489,7 @@ impl GamePage {
             return f(self);
         }
         let page = Rc::downgrade(self);
-        confirm_discard(&self.window, self.pending.borrow().count(), move || {
+        confirm_discard(&self.window, self.unsaved_count(), move || {
             if let Some(page) = page.upgrade() {
                 page.revert();
                 f(&page);
@@ -502,6 +520,7 @@ impl GamePage {
 
     fn set_game(self: &Rc<Self>, game: GameData) {
         self.pending.borrow_mut().clear();
+        self.stats.errors.borrow_mut().clear();
         self.page.set_title(&game.name);
         self.hero.update(&game);
         if game.achievements.is_empty() {
@@ -519,28 +538,31 @@ impl GamePage {
     }
 
     fn rebuild_stats(self: &Rc<Self>, stats: &[StatState]) {
-        let group = adw::PreferencesGroup::builder()
-            .title("Stats")
-            .description("Edit a value and press the check mark to stage it. Nothing is written until you apply.")
-            .build();
+        let group =
+            adw::PreferencesGroup::builder().title("Stats").description("Nothing is written until you apply.").build();
         let mut rows = HashMap::new();
         for s in stats {
             let row = adw::EntryRow::builder()
                 .use_markup(false)
                 .title(stat_title(s))
                 .text(s.value.to_string())
-                .show_apply_button(true)
                 .sensitive(!s.protected)
                 .build();
             let (page, stat) = (Rc::downgrade(self), s.clone());
-            row.connect_apply(move |row| {
+            row.connect_changed(move |row| {
                 if let Some(page) = page.upgrade() {
-                    page.stage_stat(row, &stat);
+                    page.stage_stat(&stat, &row.text());
                 }
             });
-            row.connect_changed(|row| row.remove_css_class("error"));
+            let was = gtk::Label::builder()
+                .label(format!("was {}", s.value))
+                .css_classes(["tag", "accent"])
+                .valign(gtk::Align::Center)
+                .visible(false)
+                .build();
+            row.add_suffix(&was);
             group.add(&row);
-            rows.insert(s.id.clone(), row);
+            rows.insert(s.id.clone(), StatRow { row, was });
         }
         self.stats.page.add(&group);
         if let Some(old) = self.stats.group.replace(Some(group)) {
@@ -569,25 +591,27 @@ impl GamePage {
         self.stage(&plan);
     }
 
-    fn stage_stat(&self, row: &adw::EntryRow, stat: &StatState) {
-        match validate_stat(stat, &row.text()) {
-            Ok(value) => {
-                self.pending.borrow_mut().set_stat(stat, value);
-                self.pending_changed();
-            }
-            Err(e) => {
-                row.add_css_class("error");
-                self.toasts.show(&e);
+    /// Stages what was typed for a stat, or notes why that isn't possible.
+    fn stage_stat(&self, stat: &StatState, text: &str) {
+        self.pending.borrow_mut().unset_stat(&stat.id);
+        self.stats.errors.borrow_mut().remove(&stat.id);
+        // The current value is always fine, even one that couldn't be typed, like NaN.
+        if text.trim() != stat.value.to_string() {
+            match validate_stat(stat, text) {
+                Ok(value) => self.pending.borrow_mut().set_stat(stat, value),
+                Err(e) => drop(self.stats.errors.borrow_mut().insert(stat.id.clone(), e)),
             }
         }
+        self.pending_changed();
     }
 
     fn revert(&self) {
         self.pending.borrow_mut().clear();
+        self.stats.errors.borrow_mut().clear();
         if let Some(game) = &*self.game.borrow() {
             let rows = self.stats.rows.borrow();
             for s in &game.stats {
-                if let Some(row) = rows.get(&s.id) {
+                if let Some(StatRow { row, .. }) = rows.get(&s.id) {
                     row.set_text(&s.value.to_string());
                 }
             }
@@ -600,8 +624,21 @@ impl GamePage {
         for row in self.rows.borrow().iter().filter_map(Weak::upgrade) {
             row.refresh();
         }
-        let n = self.pending.borrow().count();
-        self.pending_label.set_label(&count(n, "pending change"));
+        let (pending, errors) = (self.pending.borrow(), self.stats.errors.borrow());
+        for (id, StatRow { row, was }) in &*self.stats.rows.borrow() {
+            let error = errors.get(id);
+            if error.is_some() {
+                row.add_css_class("error");
+            } else {
+                row.remove_css_class("error");
+            }
+            row.set_tooltip_text(error.map(String::as_str));
+            was.set_visible(error.is_some() || pending.stats.contains_key(id));
+        }
+        let text = errors.values().next().cloned();
+        self.pending_label.set_label(&text.unwrap_or_else(|| count(pending.count(), "pending change")));
+        self.apply.set_sensitive(errors.is_empty());
+        let n = pending.count() + errors.len();
         self.toolbar.set_reveal_bottom_bars(n > 0);
         self.page.set_can_pop(n == 0);
         self.back.set_visible(n > 0);
@@ -610,7 +647,7 @@ impl GamePage {
     fn confirm(self: &Rc<Self>) {
         let (game, pending) = (self.game.borrow(), self.pending.borrow());
         let Some(game) = &*game else { return };
-        if pending.count() == 0 {
+        if pending.count() == 0 || !self.stats.errors.borrow().is_empty() {
             return;
         }
         let page = Rc::downgrade(self);
@@ -750,14 +787,12 @@ fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::Custom
     bar
 }
 
-fn pending_bar(page: &Weak<GamePage>, label: &gtk::Label) -> gtk::ActionBar {
-    let apply = gtk::Button::builder().label("Apply…").css_classes(["pill", "suggested-action"]).build();
-    apply.connect_clicked(on_click(page, |page| page.confirm()));
+fn pending_bar(page: &Weak<GamePage>, label: &gtk::Label, apply: &gtk::Button) -> gtk::ActionBar {
     let revert = gtk::Button::builder().label("Revert").css_classes(["pill"]).build();
     revert.connect_clicked(on_click(page, |page| page.revert()));
     let bar = gtk::ActionBar::new();
     bar.pack_start(label);
-    bar.pack_end(&apply);
+    bar.pack_end(apply);
     bar.pack_end(&revert);
     bar
 }

@@ -126,6 +126,10 @@ impl PendingChanges {
         }
     }
 
+    pub fn unset_stat(&mut self, id: &str) {
+        self.stats.shift_remove(id);
+    }
+
     pub fn target_achieved(&self, a: &AchievementState) -> bool {
         self.achievements.get(&a.id).copied().unwrap_or(a.achieved)
     }
@@ -192,6 +196,9 @@ mod tests {
         let g = game(vec![ach("a", None), ach("b", Some(3)), ach("c", None)], vec![stat("kills", Number::Int(1))]);
         let mut p = PendingChanges::default();
         p.update(&plan(&[("a", true), ("b", false), ("missing", true)]), &g);
+        p.set_stat(&g.stats[0], Number::Int(9));
+        p.unset_stat(&g.stats[0].id);
+        assert!(p.stats.is_empty());
         p.set_stat(&g.stats[0], Number::Int(9));
         let s = p.summary(&g);
         assert_eq!((ids(&s.unlock), ids(&s.lock)), (vec!["a".into()], vec!["b".into()]));
