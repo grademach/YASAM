@@ -13,7 +13,7 @@ use super::worker_proxy::WorkerProxy;
 use super::{Toasts, count, error_page, loading_page};
 use crate::changes::{PendingChanges, Plan, validate_stat};
 use crate::games::{GameInfo, HERO, local_art, store_art_url};
-use crate::model::{AchievementState, GameData, StatState};
+use crate::model::{AchievementState, GameData, SortBy, StatState};
 use crate::steam::steam_root;
 use crate::worker::Command;
 
@@ -216,6 +216,14 @@ enum Mode {
 const MODES: [(Mode, &str, &str); 3] =
     [(Mode::All, "all", "All"), (Mode::Locked, "locked", "Locked"), (Mode::Unlocked, "unlocked", "Unlocked")];
 
+const SORTS: [(SortBy, &str, &str); 5] = [
+    (SortBy::Game, "game", "Game order"),
+    (SortBy::Rarest, "rarest", "Rarest first"),
+    (SortBy::MostCommon, "common", "Most common first"),
+    (SortBy::Unlocked, "unlocked", "Recently unlocked"),
+    (SortBy::Name, "name", "Name"),
+];
+
 struct Filter {
     mode: Cell<Mode>,
     query: RefCell<String>,
@@ -361,7 +369,8 @@ impl GamePage {
         let no_match =
             adw::StatusPage::builder().icon_name("edit-find-symbolic").title("No achievements match").build();
         let list_stack = gtk::Stack::new();
-        list_stack.add_named(&achievement_list(weak, &filtered), Some("list"));
+        let (list, sort) = achievement_list(weak, &filtered);
+        list_stack.add_named(&list, Some("list"));
         list_stack.add_named(&no_match, Some("empty"));
         filtered.connect_items_changed({
             let list_stack = list_stack.clone();
@@ -432,6 +441,7 @@ impl GamePage {
         let page =
             adw::NavigationPage::builder().title(&info.name).tag(format!("game-{}", info.appid)).child(&bin).build();
         let actions = actions(weak);
+        actions.add_action(&sort);
         page.insert_action_group("page", Some(&actions));
         let shortcuts = gtk::ShortcutController::new();
         for keys in ["Escape", "<Alt>Left"] {
@@ -761,7 +771,14 @@ fn on_click(page: &Weak<GamePage>, f: impl Fn(&Rc<GamePage>) + 'static) -> impl 
     move |_| page.upgrade().iter().for_each(&f)
 }
 
-fn achievement_list(page: &Weak<GamePage>, model: &gtk::FilterListModel) -> gtk::ScrolledWindow {
+/// The list, and the action that sorts it.
+fn achievement_list(page: &Weak<GamePage>, model: &gtk::FilterListModel) -> (gtk::ScrolledWindow, gio::SimpleAction) {
+    let sort_by = Rc::new(Cell::new(SortBy::Game));
+    let sorter = gtk::CustomSorter::new({
+        let sort_by = sort_by.clone();
+        move |a, b| with_state(a, |a| with_state(b, |b| sort_by.get().compare(a, b))).into()
+    });
+    let sorted = gtk::SortListModel::new(Some(model.clone()), Some(sorter.clone()));
     let factory = gtk::SignalListItemFactory::new();
     let page = page.clone();
     factory.connect_setup(move |_, item| {
@@ -779,12 +796,26 @@ fn achievement_list(page: &Weak<GamePage>, model: &gtk::FilterListModel) -> gtk:
         });
     });
     let list = gtk::ListView::builder()
-        .model(&gtk::NoSelection::new(Some(model.clone())))
+        .model(&gtk::NoSelection::new(Some(sorted.clone())))
         .factory(&factory)
         .css_classes(["ach-list"])
         .build();
     let clamp = adw::ClampScrollable::builder().maximum_size(1000).child(&list).margin_start(16).margin_end(16).build();
-    gtk::ScrolledWindow::builder().child(&clamp).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build()
+    let scroller =
+        gtk::ScrolledWindow::builder().child(&clamp).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+
+    let action = gio::SimpleAction::new_stateful("sort", Some(glib::VariantTy::STRING), &SORTS[0].1.to_variant());
+    action.connect_activate(move |action, wanted| {
+        let sort = SORTS.iter().find(|(_, name, _)| wanted.and_then(|w| w.str()) == Some(*name));
+        let Some((by, name, _)) = sort else { return };
+        action.set_state(&name.to_variant());
+        sort_by.set(*by);
+        sorter.changed(gtk::SorterChange::Different);
+        if sorted.n_items() > 0 {
+            list.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+        }
+    });
+    (scroller, action)
 }
 
 fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::CustomFilter) -> gtk::Box {
@@ -809,6 +840,18 @@ fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::Custom
         gtk_filter.changed(gtk::FilterChange::Different);
     });
 
+    let menu = gio::Menu::new();
+    for (_, name, label) in SORTS {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("page.sort"), Some(&name.to_variant()));
+        menu.append_item(&item);
+    }
+    let sort = gtk::MenuButton::builder()
+        .icon_name("view-sort-descending-symbolic")
+        .menu_model(&menu)
+        .tooltip_text("Sort")
+        .build();
+
     let bulk = gtk::MenuButton::builder()
         .label("Bulk actions")
         .tooltip_text("Change every achievement in the list at once")
@@ -823,6 +866,7 @@ fn filter_bar(page: &Weak<GamePage>, filter: Rc<Filter>, gtk_filter: gtk::Custom
     let buttons = gtk::Box::builder().spacing(10).build();
     modes.set_hexpand(true);
     buttons.append(&modes);
+    buttons.append(&sort);
     buttons.append(&bulk);
     let bar = gtk::Box::builder().spacing(10).margin_top(14).margin_bottom(10).margin_start(16).margin_end(16).build();
     bar.append(&search);

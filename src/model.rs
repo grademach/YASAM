@@ -1,5 +1,6 @@
 //! Runtime state of a game's achievements and stats, serializable for the worker protocol.
 
+use std::cmp::{Ordering, Reverse};
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -112,6 +113,36 @@ impl GameData {
     }
 }
 
+/// How a list of achievements is ordered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SortBy {
+    /// As the game defines them.
+    Game,
+    Rarest,
+    MostCommon,
+    /// Most recently unlocked first, then unlocked at an unknown time, then locked.
+    Unlocked,
+    Name,
+}
+
+impl SortBy {
+    /// Equal means "keep the game's order", so this is meant for stable sorts.
+    pub fn compare(self, a: &AchievementState, b: &AchievementState) -> Ordering {
+        let by_percent = |compare: fn(&f64, &f64) -> Ordering| match (a.global_percent, b.global_percent) {
+            (Some(a), Some(b)) => compare(&a, &b),
+            // Unknown goes last either way.
+            (a, b) => b.is_some().cmp(&a.is_some()),
+        };
+        match self {
+            SortBy::Game => Ordering::Equal,
+            SortBy::Rarest => by_percent(f64::total_cmp),
+            SortBy::MostCommon => by_percent(|a, b| b.total_cmp(a)),
+            SortBy::Unlocked => Reverse((a.achieved, a.unlock_time)).cmp(&Reverse((b.achieved, b.unlock_time))),
+            SortBy::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +167,28 @@ mod tests {
             let back: Number = serde_json::from_str(&json).unwrap();
             assert_eq!(back.as_f64().to_bits(), n.to_bits());
         }
+    }
+
+    #[test]
+    fn sorting() {
+        let with = |id, unlocked, global_percent| AchievementState { global_percent, ..ach(id, unlocked) };
+        let list = [
+            with("c", None, Some(50.0)),
+            with("a", Some(0), None),
+            with("d", Some(20), Some(5.0)),
+            with("b", Some(30), Some(90.0)),
+            with("e", None, None),
+        ];
+        let sorted = |by: SortBy| {
+            let mut list = list.to_vec();
+            list.sort_by(|a, b| by.compare(a, b));
+            list.into_iter().map(|a| a.id).collect::<String>()
+        };
+        assert_eq!(sorted(SortBy::Game), "cadbe");
+        assert_eq!(sorted(SortBy::Rarest), "dcbae");
+        assert_eq!(sorted(SortBy::MostCommon), "bcdae");
+        assert_eq!(sorted(SortBy::Unlocked), "bdace");
+        assert_eq!(sorted(SortBy::Name), "abcde");
     }
 
     #[test]
