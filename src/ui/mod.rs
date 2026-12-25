@@ -48,12 +48,8 @@ struct Toasts(adw::ToastOverlay);
 
 impl Toasts {
     fn show(&self, text: &str) {
-        self.show_for(text, 3);
-    }
-
-    fn show_for(&self, text: &str, seconds: u32) {
         // Titles are markup by default, and these can hold names from games.
-        self.0.add_toast(adw::Toast::builder().title(text).use_markup(false).timeout(seconds).build());
+        self.0.add_toast(adw::Toast::builder().title(text).use_markup(false).timeout(3).build());
     }
 }
 

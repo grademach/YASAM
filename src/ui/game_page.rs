@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
 
-use super::dialogs::{confirm_changes, confirm_discard, format_time, remove_cheated};
+use super::dialogs::{apply_failed, confirm_changes, confirm_discard, format_time, remove_cheated};
 use super::images::{ImageSlot, Source};
 use super::worker_proxy::WorkerProxy;
 use super::{Toasts, count, error_page, loading_page};
@@ -714,10 +714,13 @@ impl GamePage {
                     page.toasts.show(&format!("Stored {} on Steam", count(n, "change")));
                 }
                 Err(e) => {
-                    // Some of these messages are full sentences already.
-                    let e = e.trim_end_matches('.');
-                    let text = format!("Couldn't apply changes: {e}. Use Reload to see what Steam has.");
-                    page.toasts.show_for(&text, 8);
+                    let weak = Rc::downgrade(page);
+                    apply_failed(&page.window, &format!("{}.", e.trim_end_matches('.')), move || {
+                        if let Some(page) = weak.upgrade() {
+                            page.revert();
+                            page.load();
+                        }
+                    });
                 }
             }
         });

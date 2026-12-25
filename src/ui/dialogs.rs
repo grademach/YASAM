@@ -66,6 +66,19 @@ pub fn confirm_discard(parent: &impl IsA<gtk::Widget>, changes: usize, on_discar
     dialog.present(Some(parent));
 }
 
+/// Says why applying failed. The changes stay staged unless the user reloads.
+pub fn apply_failed(parent: &impl IsA<gtk::Widget>, error: &str, on_reload: impl Fn() + 'static) {
+    let dialog = adw::AlertDialog::builder()
+        .heading("Couldn't apply changes")
+        .body(format!("{error}\n\nYour changes are still staged. Reloading shows what Steam has and discards them."))
+        .default_response("close")
+        .close_response("close")
+        .build();
+    dialog.add_responses(&[("reload", "Reload from Steam"), ("close", "Close")]);
+    dialog.connect_response(Some("reload"), move |_, _| on_reload());
+    dialog.present(Some(parent));
+}
+
 /// Pick an achievement; every unlocked one with the same unlock time gets staged for locking.
 pub fn remove_cheated(
     parent: &impl IsA<gtk::Widget>,
